@@ -2,6 +2,52 @@
 
 CLI em Rust para cadastrar, versionar, gerenciar e executar scripts Python em containers Docker isolados. O PostgreSQL é a fonte persistente de scripts, versões, metadados de ambientes e histórico de execuções; as imagens Docker ficam em cada Docker Engine local.
 
+## Sumário
+
+- [Início rápido](#início-rápido)
+- [Funcionalidades](#funcionalidades)
+- [Requisitos de sistema](#requisitos-de-sistema)
+- [Instalação](#instalação)
+- [Configuração do PostgreSQL](#configuração-do-postgresql)
+- [Configuração do Docker](#configuração-do-docker)
+- [Configuração do `.env`](#configuração-do-env)
+- [Aplicação de migrations](#aplicação-de-migrations)
+- [Uso da CLI](#uso-da-cli)
+- [Política de segurança das execuções](#política-de-segurança-das-execuções)
+- [Limitações de segurança e operacionais](#limitações-de-segurança-e-operacionais)
+- [Compartilhamento do banco entre instalações](#compartilhamento-do-banco-entre-instalações)
+- [Troubleshooting](#troubleshooting)
+- [Códigos de saída](#códigos-de-saída)
+- [Testes e validação](#testes-e-validação)
+- [Contribuição e manutenção](#contribuição-e-manutenção)
+- [Estrutura do projeto](#estrutura-do-projeto)
+
+## Início rápido
+
+Pré-requisitos: PostgreSQL acessível, Docker Engine em execução e `docker` no `PATH`.
+
+```bash
+# 1. Compile
+cargo build --release
+
+# 2. Crie o .env a partir do exemplo e ajuste DATABASE_URL
+cp .env.example .env
+
+# 3. Verifique a conexão e aplique as migrations explícitas
+scripts db status
+scripts db migrate
+
+# 4. Cadastre um script (requirements é obrigatório; pode ser vazio)
+scripts add ./script.py --requirements ./requirements.txt --name meu-script
+
+# 5. Execute
+scripts run <script-id> --payload '{"customer_id":123}'
+```
+
+Por padrão o script executa **sem rede**. Para permitir acesso externo, veja [Permissão de rede por script](#permissão-de-rede-por-script).
+
+Detalhes de configuração e de cada comando estão nas seções abaixo. Para manutenção e contribuição com agentes, consulte [`AGENTS.md`](AGENTS.md).
+
 ## Funcionalidades
 
 - Cadastro de scripts com código e `requirements.txt` armazenados no PostgreSQL.
@@ -62,6 +108,8 @@ A connection string deve usar `postgres://` ou `postgresql://`, com usuário, ho
 ## Configuração do `.env`
 
 Copie `.env.example` para `.env` e ajuste os valores. O arquivo `.env` está no `.gitignore`; nunca versione segredos. Variáveis já presentes no ambiente têm precedência sobre o `.env`.
+
+A CLI procura `.env` a partir do **diretório atual de execução** e depois nos diretórios pais. O diretório onde o executável está não é consultado. Portanto, ao rodar `scripts` fora da pasta do projeto, variáveis definidas apenas no `.env` do projeto não serão carregadas: defina-as no ambiente (por exemplo, `EXECUTION_NETWORK_MODE=egress`), execute a partir da pasta do projeto ou copie o `.env` para o diretório atual. Nunca use `git add -f .env`.
 
 ```env
 DATABASE_URL=postgresql://scripts:scripts@localhost:5432/scripts
@@ -287,15 +335,52 @@ Duas ou mais instalações da CLI podem apontar para o mesmo `DATABASE_URL`:
 - execuções de instâncias diferentes podem ocorrer simultaneamente; containers usam labels (incluindo o escopo banco/schema) e IDs únicos, e a recuperação preserva execuções ativas recentes e containers de outros escopos;
 - instâncias que compartilham o mesmo banco/schema devem usar o mesmo `EXECUTION_TIMEOUT` (ou um valor maior nas instâncias que executam), pois o limiar de recuperação é `EXECUTION_TIMEOUT + 30s`; uma instância com timeout muito menor pode considerar órfã uma execução longa legítima de outra.
 
+## Troubleshooting
+
+### `variável de ambiente obrigatória ausente: DATABASE_URL`
+
+O `.env` é procurado no diretório atual e nos pais, não ao lado do executável. Verifique se você está executando de dentro do projeto ou defina `DATABASE_URL` no ambiente. Confira também se o arquivo se chama exatamente `.env` (não `.env.txt`). Para diagnóstico seguro, não imprima a URL completa; use `scripts db status`, que mascara credenciais.
+
+### Script habilitado para rede, mas a execução mostra `Rede: none`
+
+A rede efetiva exige **duas** condições: `EXECUTION_NETWORK_MODE=egress` na invocação atual e `network_enabled = true` no script. Rode `scripts network status <id>` **no mesmo diretório/ambiente** em que você executa `scripts run`. Se o `.env` do projeto não foi carregado (execução a partir de outra pasta), o modo global volta ao padrão `none`. O histórico (`scripts executions show <execution-id>`) mostra a rede realmente aplicada.
+
+### `Temporary failure in name resolution` ou `could not translate host name`
+
+Confirme primeiro a rede efetiva no histórico. Com `Rede: none`, o container tem apenas loopback e nenhuma rota: o DNS falha mesmo que o host resolva o nome normalmente. Habilite o modo global e a permissão do script conforme [Permissão de rede por script](#permissão-de-rede-por-script). Com `Rede: egress`, o container usa o DNS embutido do Docker (`127.0.0.11`); se o problema persistir, valide DNS e TCP a partir de um container temporário na rede `scripts-egress`:
+
+```bash
+docker run --rm --network scripts-egress python:3.13-slim \
+  python3 -c "import socket; print(socket.getaddrinfo('aws-1-us-east-2.pooler.supabase.com', 5432))"
+```
+
+### `Network is unreachable` ao conectar ao Supabase direto
+
+O hostname direto `db.<projeto>.supabase.co` pode ter somente registro DNS `AAAA` (IPv6), enquanto a rede `scripts-egress` é IPv4-only (`EnableIPv6: false`). O host pode funcionar por IPv6 e o container não. Para uso em container, utilize o endpoint IPv4 do **Supabase Connection Pooler** (Session pooler na porta 5432 é a opção mais compatível com `psycopg2`; Transaction pooler na 6543 tem restrições de sessão/prepared statements). Copie hostname e usuário do painel do Supabase; não versione a connection string.
+
+### `schema incompatível` ou `migrations pendentes`
+
+O banco e a CLI precisam estar na mesma versão de schema. Use o binário correspondente à versão desejada e execute `scripts db migrate` (faça backup antes em bancos compartilhados). Nunca edite uma migration já aplicada nem aplique SQL manualmente no lugar de `scripts db migrate`.
+
+### `a rede 'scripts-egress' já existe, mas não é uma rede bridge de egresso gerenciada`
+
+Existe uma rede com esse nome sem os labels/driver esperados. A aplicação falha fechada e não a reutiliza. Remova ou renomeie a rede conflitante ou permita que a CLI crie a rede gerenciada. Não use uma rede `--internal` ou de outro driver.
+
+### Docker indisponível, imagem ausente ou container órfão
+
+- Verifique `docker info` e `DOCKER_HOST`.
+- Se a imagem está no banco como `ready`, mas ausente no Docker local, a próxima execução tenta reconstruí-la com o mesmo digest/hash; é necessário acesso ao registry para a imagem-base.
+- Containers e temporários remanescentes de interrupções podem ser limpos com `scripts recover`; ele preserva execuções ativas recentes de outras instâncias e containers de outros bancos/schemas.
+
 ## Códigos de saída
 
 - `0`: sucesso; em `run`, somente quando o status final é `succeeded`.
 - `1`: erro operacional, falha de validação, conflito, falha de script, timeout ou erro de infraestrutura.
 - `2`: erro de uso/argumentos inválidos do clap.
 
-## Testes
+## Testes e validação
 
-Os testes unitários e de integração ficam em `src/` e `tests/`. Testes marcados como integração usam PostgreSQL e Docker reais; não há mocks para substituir esses comportamentos.
+Os testes unitários e de integração ficam em `src/` e `tests/`. Testes marcados como integração usam PostgreSQL e Docker reais; não há mocks para substituir esses comportamentos. Convenções e mapa das suítes para manutenção estão em [`tests/AGENTS.md`](tests/AGENTS.md).
 
 Infraestrutura de teste recomendada:
 
@@ -345,6 +430,23 @@ cargo test --test stage14_network
 
 Em ambientes sem Docker ou sem PostgreSQL acessível, os testes correspondentes falham com mensagem explícita; provisione a infraestrutura acima antes de executá-los.
 
+## Contribuição e manutenção
+
+Antes de alterar código, migrations ou testes, leia os guias operacionais para agentes e mantenedores:
+
+- [`AGENTS.md`](AGENTS.md) — regras de ouro, mapa do repositório, comandos, receitas de mudança e economia de contexto;
+- [`src/AGENTS.md`](src/AGENTS.md) — arquitetura, camadas, padrões de erro/SQLx e fluxos de alteração no código;
+- [`src/execution/AGENTS.md`](src/execution/AGENTS.md) — política de segurança, rede, timeout, output, labels e recuperação;
+- [`tests/AGENTS.md`](tests/AGENTS.md) — infraestrutura de teste, isolamento, paralelismo e suítes;
+- [`migrations/AGENTS.md`](migrations/AGENTS.md) — versionamento de schema, imutabilidade e passos para novas migrations.
+
+Regras práticas:
+
+- mantenha README para comportamento visível ao usuário e AGENTS para manutenção/invariantes, sem duplicar conteúdo;
+- atualize a documentação na mesma alteração que mudar comando, configuração, schema ou política de segurança;
+- não inclua segredos, `.env`, URLs reais de banco ou credenciais em exemplos, testes ou documentação;
+- valide com `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --test stage13_docs` e a suíte afetada antes de finalizar.
+
 ## Estrutura do projeto
 
 ```text
@@ -354,10 +456,13 @@ scripts/
 ├── .gitignore
 ├── .env.example
 ├── README.md
+├── AGENTS.md
 ├── migrations/
+│   ├── AGENTS.md
 │   ├── 0001_initial.sql
 │   └── 0002_network_permission.sql
 ├── src/
+│   ├── AGENTS.md
 │   ├── main.rs
 │   ├── lib.rs
 │   ├── cli/mod.rs
@@ -366,6 +471,7 @@ scripts/
 │   ├── scripts/mod.rs
 │   ├── images/mod.rs
 │   ├── execution/
+│   │   ├── AGENTS.md
 │   │   ├── mod.rs
 │   │   ├── container.rs
 │   │   ├── payload.rs
@@ -374,6 +480,7 @@ scripts/
 │       ├── mod.rs
 │       └── docker.rs
 └── tests/
+    ├── AGENTS.md
     ├── common/mod.rs
     ├── stage01_foundation.rs
     ├── ...

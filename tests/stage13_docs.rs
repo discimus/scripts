@@ -107,6 +107,8 @@ fn all_help_commands_work_without_configuration() {
 fn readme_documents_installation_configuration_and_all_features() {
     let readme = include_str!("../README.md");
     for expected in [
+        "## Sumário",
+        "## Início rápido",
         "## Requisitos de sistema",
         "## Instalação",
         "## Configuração do PostgreSQL",
@@ -140,6 +142,16 @@ fn readme_documents_installation_configuration_and_all_features() {
         "## Política de segurança das execuções",
         "## Limitações de segurança e operacionais",
         "## Compartilhamento do banco entre instalações",
+        "## Troubleshooting",
+        "## Contribuição e manutenção",
+        "Rede: none",
+        "Temporary failure in name resolution",
+        "Network is unreachable",
+        "AGENTS.md",
+        "tests/AGENTS.md",
+        "src/AGENTS.md",
+        "src/execution/AGENTS.md",
+        "migrations/AGENTS.md",
         "Docker Engine local",
         "cargo build --release",
         "cargo clippy --all-targets --all-features -- -D warnings",
@@ -148,6 +160,138 @@ fn readme_documents_installation_configuration_and_all_features() {
         "scripts recover",
     ] {
         assert!(readme.contains(expected), "README não contém: {expected}");
+    }
+}
+
+#[test]
+fn agents_docs_exist_are_concise_and_route_the_maintenance_workflow() {
+    let manifest = manifest_dir();
+    let required_sections: &[(&str, usize, &[&str])] = &[
+        (
+            "AGENTS.md",
+            150,
+            &[
+                "## Regras de ouro",
+                "## Mapa do repositório",
+                "## Comandos",
+                "## Receitas de mudança",
+                "## Invariantes críticos",
+                "## Economia de contexto",
+                "## Validação",
+                "src/AGENTS.md",
+                "src/execution/AGENTS.md",
+                "tests/AGENTS.md",
+                "migrations/AGENTS.md",
+            ],
+        ),
+        (
+            "src/AGENTS.md",
+            130,
+            &[
+                "## Arquitetura e dependências",
+                "## Padrões obrigatórios",
+                "## Receitas",
+                "## Testes por área",
+                "execution/AGENTS.md",
+                "../migrations/AGENTS.md",
+                "../tests/AGENTS.md",
+            ],
+        ),
+        (
+            "src/execution/AGENTS.md",
+            140,
+            &[
+                "## Política de segurança obrigatória",
+                "## Rede de egresso",
+                "## Fluxo de `run_script`",
+                "## Recuperação",
+                "## Testes obrigatórios",
+                "scripts-egress",
+                "scripts.scope",
+                "stage14",
+            ],
+        ),
+        (
+            "tests/AGENTS.md",
+            150,
+            &[
+                "## Infraestrutura",
+                "## Cuidados de paralelismo e isolamento",
+                "## Mapa das suítes",
+                "TestDb::new()",
+                "TEST_DATABASE_URL",
+                "stage14_network",
+            ],
+        ),
+        (
+            "migrations/AGENTS.md",
+            120,
+            &[
+                "## Regras",
+                "## Schema atual (versão 2)",
+                "## Passos para uma nova migration",
+                "CURRENT_SCHEMA_VERSION",
+                "0002_network_permission.sql",
+            ],
+        ),
+    ];
+
+    for (relative, max_lines, expected) in required_sections {
+        let path = manifest.join(relative);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("AGENTS ausente ou ilegível em {relative}: {e}"));
+        let lines = content.lines().count();
+        assert!(
+            lines <= *max_lines,
+            "{relative} tem {lines} linhas, acima do limite de {max_lines}; mantenha o guia conciso"
+        );
+        for needle in *expected {
+            assert!(
+                content.contains(needle),
+                "{relative} não contém a referência obrigatória: {needle}"
+            );
+        }
+        assert_local_markdown_links_exist(&manifest, relative, &content);
+    }
+
+    let readme = include_str!("../README.md");
+    assert_local_markdown_links_exist(&manifest, "README.md", readme);
+    for target in [
+        "AGENTS.md",
+        "src/AGENTS.md",
+        "src/execution/AGENTS.md",
+        "tests/AGENTS.md",
+        "migrations/AGENTS.md",
+    ] {
+        assert!(
+            readme.contains(target),
+            "README não referencia o guia estratégico {target}"
+        );
+        assert!(manifest.join(target).is_file(), "guia ausente: {target}");
+    }
+}
+
+fn assert_local_markdown_links_exist(manifest: &Path, relative: &str, content: &str) {
+    let base = manifest.join(relative).parent().unwrap().to_path_buf();
+    for segment in content.split("](").skip(1) {
+        let Some(target) = segment.split(')').next() else {
+            continue;
+        };
+        if target.starts_with("http://")
+            || target.starts_with("https://")
+            || target.starts_with('#')
+        {
+            continue;
+        }
+        let path_part = target.split('#').next().unwrap_or(target);
+        if !path_part.ends_with(".md") {
+            continue;
+        }
+        let resolved = base.join(path_part);
+        assert!(
+            resolved.is_file(),
+            "{relative}: link Markdown local quebrado: {target}"
+        );
     }
 }
 
