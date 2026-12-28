@@ -11,7 +11,6 @@ use crate::common::docker::{DockerClient, DockerError};
 use crate::config::{format_cpus, Config, NetworkMode};
 
 pub const CONTAINER_USER: &str = "65534:65534";
-pub const DEFAULT_SECCOMP_PROFILE: &str = "builtin";
 pub const DEFAULT_APPARMOR_PROFILE: &str = "docker-default";
 /// Única rede além de `none` que a aplicação aceita. Nunca é escolhida pelo script.
 pub const EGRESS_NETWORK_NAME: &str = "scripts-egress";
@@ -140,8 +139,10 @@ pub fn build_create_args(
     push!("ALL");
     push!("--security-opt");
     push!("no-new-privileges:true");
-    push!("--security-opt");
-    push!(format!("seccomp={DEFAULT_SECCOMP_PROFILE}"));
+    // O Docker aplica o perfil seccomp padrão automaticamente quando nenhuma
+    // opção `seccomp=` é passada. Não usar `seccomp=builtin`: Docker 20.10.x
+    // interpreta o valor como caminho de arquivo e falha no create. Nunca
+    // passar `seccomp=unconfined`.
     if apparmor_available {
         push!("--security-opt");
         push!(format!("apparmor={DEFAULT_APPARMOR_PROFILE}"));
@@ -426,7 +427,6 @@ mod tests {
             "--read-only",
             "--cap-drop ALL",
             "--security-opt no-new-privileges:true",
-            "--security-opt seccomp=builtin",
             "--security-opt apparmor=docker-default",
             "--tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m",
             "type=bind,source=/tmp/workspace,target=/workspace,readonly",
@@ -444,6 +444,9 @@ mod tests {
         }
         assert!(!joined.contains("docker.sock"));
         assert!(!joined.contains("--privileged"));
+        // Compatibilidade com Docker 20.10.x: não passar seccomp=builtin.
+        // O perfil seccomp padrão do daemon continua ativo por omissão.
+        assert!(!joined.contains("seccomp="), "{joined}");
     }
 
     #[test]
@@ -464,7 +467,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(!joined.contains("apparmor"));
-        assert!(joined.contains("seccomp=builtin"));
+        assert!(!joined.contains("seccomp="), "{joined}");
     }
 
     #[test]
@@ -491,7 +494,6 @@ mod tests {
             "--read-only",
             "--cap-drop ALL",
             "--security-opt no-new-privileges:true",
-            "--security-opt seccomp=builtin",
             "--tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m",
             "--pids-limit 16",
             "--memory 64m",

@@ -393,6 +393,8 @@ with open("/proc/self/status") as f:
             status["capeff"] = line.split(":", 1)[1].strip()
         if line.startswith("NoNewPrivs:"):
             status["nonewprivs"] = int(line.split(":", 1)[1].strip())
+        if line.startswith("Seccomp:"):
+            status["seccomp"] = line.split(":", 1)[1].strip()
 result = {
     "uid": os.getuid(),
     "gid": os.getgid(),
@@ -423,6 +425,9 @@ print(json.dumps(result))
     assert_eq!(result["docker_sock"], false, "{result}");
     assert_eq!(result["capeff"], "0000000000000000", "{result}");
     assert_eq!(result["nonewprivs"], 1, "{result}");
+    // O perfil seccomp padrão do Docker é aplicado mesmo sem passar
+    // explicitamente --security-opt seccomp=... (modo 2 = filtro).
+    assert_eq!(result["seccomp"], "2", "{result}");
     assert_cleaned(&db, &docker, &record, root.path()).await;
     db.cleanup().await;
 }

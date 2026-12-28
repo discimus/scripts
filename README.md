@@ -66,7 +66,7 @@ Detalhes de configuração e de cada comando estão nas seções abaixo. Para ma
 
 - Rust estável e Cargo (testado com Rust 1.100; edição 2021).
 - PostgreSQL 14 ou superior (testado com PostgreSQL 17).
-- Docker Engine com o CLI `docker` no `PATH` (testado com Docker 29 em Linux containers).
+- Docker Engine com o CLI `docker` no `PATH` (testado com Docker 29 em Linux containers; compatível com Docker 20.10.x, sem usar opções como `seccomp=builtin`).
 - Acesso ao registry para a imagem-base e ao PyPI (ou índice configurado no `requirements.txt`) durante a construção de ambientes.
 - Sistema operacional do host: Linux, macOS ou Windows com Docker Desktop. Os containers de execução são sempre Linux.
 
@@ -299,7 +299,7 @@ A política é definida exclusivamente pela aplicação e não pode ser alterada
 - `/tmp` como `tmpfs` com `rw,nosuid,nodev,noexec,size=16m`;
 - `--cap-drop=ALL`;
 - `--security-opt no-new-privileges:true`;
-- `--security-opt seccomp=builtin` (perfil seccomp padrão do Docker);
+- perfil seccomp padrão do Docker, aplicado automaticamente por omissão: a CLI não passa `--security-opt seccomp=...` (evita `seccomp=builtin`, incompatível com Docker 20.10.x) e nunca usa `seccomp=unconfined`;
 - `--security-opt apparmor=docker-default` somente quando o daemon reporta AppArmor disponível;
 - ambiente do container mínimo (`PYTHONDONTWRITEBYTECODE`, `PYTHONUNBUFFERED`, `HOME`, `TMPDIR`), sem variáveis do host, sem socket Docker e sem diretórios arbitrários do host;
 - timeout controlado pela aplicação: ao expirar, o container é morto com `docker kill` e removido, não apenas a espera é interrompida;
@@ -311,6 +311,7 @@ O código Python nunca é incorporado à imagem. O build recebe apenas `Dockerfi
 
 - O isolamento depende do Docker Engine e das funcionalidades de cgroups/seccomp do kernel do host. Um daemon Docker comprometido ou configurado de forma insegura não é mitigado pela CLI.
 - AppArmor é aplicado somente se o daemon reportar suporte; em hosts sem AppArmor, o perfil não é aplicado e isso é refletido pelos recursos disponíveis do host.
+- O perfil seccomp aplicado é o perfil padrão do Docker Engine local. Versões mais antigas do Engine podem ter um perfil menos restritivo que versões novas, e um daemon configurado com perfil padrão customizado/permissivo afeta os containers; mantenha o Docker atualizado e confiável. A CLI não passa `seccomp=builtin` para manter compatibilidade com Docker 20.10.x e nunca usa `seccomp=unconfined`.
 - O build de imagens precisa de rede para baixar pacotes Python. O container de execução fica sem rede por padrão; no modo `egress` autorizado ele tem saída irrestrita para a internet e potencial acesso à rede local/gateway do host. Índices privados que exijam credenciais não são suportados porque o CLI do Docker roda com configuração vazia e ambiente sanitizado.
 - O modo `egress` não possui proxy, allowlist de domínios, bloqueio de IPs privados/metadata nem auditoria de tráfego. Scripts autorizados compartilham a rede `scripts-egress`; o ICC desabilitado impede comunicação direta entre containers dessa rede, mas não impede acesso ao host, à LAN ou a qualquer destino da internet. Para scripts não confiáveis ou restrição de destinos seria necessário um proxy de egresso com allowlist.
 - Habilitar rede em um script não concede privilégios de container: usuário não-root, capabilities removidas, filesystem somente leitura e demais limites continuam aplicados. Ainda assim, o script pode exfiltrar qualquer dado a que tenha acesso (payload, stdout, código etc.).

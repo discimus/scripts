@@ -51,6 +51,8 @@ with open('/proc/self/status') as f:
             status['capeff'] = line.split(':', 1)[1].strip()
         elif line.startswith('NoNewPrivs:'):
             status['nonewprivs'] = int(line.split(':', 1)[1].strip())
+        elif line.startswith('Seccomp:'):
+            status['seccomp'] = line.split(':', 1)[1].strip()
 
 attempts = {}
 ok = False
@@ -75,6 +77,7 @@ print(json.dumps({
     'workspace': try_write('/workspace/scripts-evil'),
     'capeff': status.get('capeff'),
     'nonewprivs': status.get('nonewprivs'),
+    'seccomp': status.get('seccomp'),
 }, sort_keys=True))
 "#;
 
@@ -212,6 +215,7 @@ fn parse_probe(record: &ExecutionRecord) -> Value {
     assert_eq!(value["workspace"], "readonly", "{value}");
     assert_eq!(value["capeff"], "0000000000000000", "{value}");
     assert_eq!(value["nonewprivs"], 1, "{value}");
+    assert_eq!(value["seccomp"], "2", "{value}");
     value
 }
 

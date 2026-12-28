@@ -16,7 +16,7 @@ Nunca remover ou enfraquecer sem decisão explícita de segurança, migration de
 - `--user 65534:65534`, `--memory`/`--memory-swap` iguais, `--cpus`, `--pids-limit`;
 - `--network none` por padrão; `--network scripts-egress` somente em `NetworkMode::Egress`;
 - `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`;
-- `--security-opt seccomp=builtin`; `apparmor=docker-default` somente se `docker info` reportar AppArmor;
+- perfil seccomp padrão do Docker aplicado por omissão: **não** passar `--security-opt seccomp=builtin` (Docker 20.10.x interpreta `builtin` como arquivo e falha no `create`) e **nunca** passar `seccomp=unconfined`; `apparmor=docker-default` somente se `docker info` reportar AppArmor;
 - `--tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m`;
 - mount bind somente leitura do workspace em `/workspace`, com apenas `script.py` e `payload.json`;
 - `--env` apenas `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1`, `HOME=/tmp`, `TMPDIR=/tmp`;
@@ -79,4 +79,4 @@ Nunca remover ou enfraquecer sem decisão explícita de segurança, migration de
 | Recuperação/cleanup | `stage11` |
 | E2E | `stage12` |
 
-Use PostgreSQL e Docker reais. Testes de rede não devem depender da internet pública: `stage14` usa servidor HTTP local, `host.docker.internal` e gateway da rede. Ao alterar argumentos de segurança, atualize os testes unitários de `build_create_args` e execute `stage08`/`stage14`.
+Use PostgreSQL e Docker reais. Testes de rede não devem depender da internet pública: `stage14` usa servidor HTTP local, `host.docker.internal` e gateway da rede. Ao alterar argumentos de segurança, atualize os testes unitários de `build_create_args` e execute `stage08`/`stage14`. Os testes reais leem `Seccomp:` de `/proc/self/status` e exigem valor `2` (filtro ativo), garantindo que o perfil padrão continua aplicado sem argumento explícito; os testes unitários exigem ausência de `seccomp=` e de `--privileged`.
